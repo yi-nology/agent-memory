@@ -69,14 +69,20 @@ type Redactor interface {
 //
 // # 类型名（kind）有一条硬约束
 //
-// **类型名里不许出现敏感键名表里的任何一个词**——掩码形如 `«kind:****»`，
-// 而 kind 后面跟着冒号：若 kind 里含 `credential`，那么 secret-assignment
-// 那条规则（键名表里有 credential）会**把自己的掩码再打码一次**，产出
-// `«url-«secret-assignment:****»»` 这种嵌套形态。
+// **类型名里不许出现敏感键名表里的任何一个词**——两张表都要避：本仓 5 条
+// 规则的键名表，以及上游 guardx/logredact 的凭证键表（v0.26 起该表按
+// guardx#132 允许凭证词落在键的**任意段**，复合名如 `secret-assignment`
+// 也会被整键命中）。掩码形如 `«kind:****»`，而 kind 后面跟着冒号：若 kind
+// 里含键名表的词，key=value 那条规则会**把掩码当凭证键再打码一次**——
+// 本仓规则产出嵌套形态 `«url-«sensitive-assignment:****»»`，上游规则则用
+// bareValueLine 吃到行尾、连闭合 `»` 一起吞掉（括号失配）。
 //
-// 后果不是泄漏（明文照样没了），而是**审计失真**：读掩码的人看到的是
-// 「secret-assignment」，而实际被打码的是 URL 里的凭据——
-// 形态标签说的和事实不是一回事。故类型名一律避开键名表。
+// 后果不是泄漏（明文照样没了），而是**审计失真**：读掩码的人看到的形态
+// 标签和事实不是一回事，或掩码直接残缺。故类型名一律避开键名表。
+// 首个撞车的是 `url-credential`（本仓表里有 credential），已改名
+// `url-userinfo`；guardx 升 v0.26 时 `secret-assignment`、
+// `private-key-block` 撞上游表，分别改名 `sensitive-assignment`、
+// `pem-block`。
 //
 // # 短值全量打码是**上游的保证**，本仓不再自带地板
 //
@@ -104,7 +110,8 @@ var structuralPatterns = []structuralPattern{
 	// 类型名用 userinfo（凭据所在的 URL 部位）而不用 credential——后者在键名表里。
 	{"url-userinfo", regexp.MustCompile(`([a-zA-Z][a-zA-Z0-9+.-]*://)[^/\s:@]+:[^/\s@]+@`), 0},
 	// key=value / key: value 形态的敏感赋值。键名只收通用词。
-	{"secret-assignment", regexp.MustCompile(`(?i)\b(token|password|passwd|secret|api[_-]?key|access[_-]?key|private[_-]?key|credential)\b\s*[=:]\s*"?([^\s"',;]{4,})"?`), 0},
+	// 类型名避开两张键名表（本仓的 + 上游 credentialKeyPart），理由见上。
+	{"sensitive-assignment", regexp.MustCompile(`(?i)\b(token|password|passwd|secret|api[_-]?key|access[_-]?key|private[_-]?key|credential)\b\s*[=:]\s*"?([^\s"',;]{4,})"?`), 0},
 	// 裸长十六进制串（≥32 位）：密钥/令牌的典型形态。
 	//
 	// 32 位既是「什么算凭据」的下限，也是定位线索能出现的前提：
@@ -112,8 +119,9 @@ var structuralPatterns = []structuralPattern{
 	// 而 31 位不算凭据——短十六进串在正常文本里太常见，
 	// 误伤代价高于漏报代价，这条不适用收录标准第三条。
 	{"long-hex", regexp.MustCompile(`\b[0-9a-fA-F]{32,}\b`), 4},
-	// 私钥块
-	{"private-key-block", regexp.MustCompile(`(?s)-----BEGIN [A-Z ]*PRIVATE KEY-----.*?-----END [A-Z ]*PRIVATE KEY-----`), 0},
+	// 私钥块。类型名用 pem-block 而不用 private-key-block——后者含
+	// `private-key` 段，会撞上游凭证键表（guardx#132 复合段命中）。
+	{"pem-block", regexp.MustCompile(`(?s)-----BEGIN [A-Z ]*PRIVATE KEY-----.*?-----END [A-Z ]*PRIVATE KEY-----`), 0},
 	// 已知凭据前缀族：形态确定、零误伤，且这一类**一旦落库即不可逆**。
 	//
 	// 这一条是被用例逼出来的：初版只收 key=value 与 AWS 前缀，于是
