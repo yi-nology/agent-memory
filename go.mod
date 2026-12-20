@@ -43,7 +43,7 @@ require (
 	github.com/lib/pq v1.12.3
 	github.com/oagentkit/guardx v0.26.0
 	github.com/oagentkit/textx v0.12.0
-	github.com/oekit/pkg v0.84.0
+	github.com/oekit/pkg v0.85.0
 	modernc.org/sqlite v1.62.0
 )
 
